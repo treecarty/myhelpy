@@ -1,0 +1,35 @@
+name: Build Windows exe
+
+on:
+  push:
+    tags: ["v*"]        # pushing a tag like v0.1.0 also makes a Release
+  workflow_dispatch:     # lets you press "Run workflow" by hand
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Restore binary assets
+        shell: pwsh
+        run: |
+          Get-ChildItem -Recurse -Filter *.b64 | ForEach-Object {
+            $out = $_.FullName -replace '\.b64$',''
+            [IO.File]::WriteAllBytes($out, [Convert]::FromBase64String((Get-Content $_.FullName -Raw)))
+          }
+      - name: Build
+        run: cargo build --release --locked
+      - name: Check it exists
+        run: dir target\release\myhelpy.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: myhelpy-windows
+          path: target/release/myhelpy.exe
+      - name: Attach to Release (tags only)
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: target/release/myhelpy.exe
