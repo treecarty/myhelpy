@@ -1,0 +1,30 @@
+[package]
+name = "myhelpy"
+version = "0.1.0"
+edition = "2021"
+description = "MyHelpy: a tiny desktop pet (Wayland layer-shell on Linux, layered window on Windows)"
+
+[dependencies]
+fastrand = "2"
+fontdue = "0.9"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+serde_json = "1.0.157"
+
+[target.'cfg(unix)'.dependencies]
+smithay-client-toolkit = "0.21"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_System_LibraryLoader",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"

@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=MyHelpy
+Comment=A little desktop pet that wanders along the bottom of your screen
+Exec=myhelpy
+Icon=myhelpy
+Terminal=false
+Categories=Game;Amusement;
+Keywords=pet;desktop;mascot;helpy;
+Actions=Quit;
+
+[Desktop Action Quit]
+Name=Quit MyHelpy
+Exec=myhelpy --quit
