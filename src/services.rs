@@ -82,10 +82,8 @@ pub struct Services {
     pub screen: (i32, i32),
     /// terminal program for visible commands (from the settings)
     pub terminal: String,
-    /// ydotool's absolute range (0 = screen pixels)
-    pub abs_range: u32,
     /// an allowed action, run shortly after the chat window has closed
-    run_due: Option<(agent::Act, Instant, bool)>,
+    run_due: Option<(agent::Act, Instant)>,
 }
 
 impl Services {
@@ -102,7 +100,6 @@ impl Services {
             perms: Perms::load(),
             screen: (1920, 1080),
             terminal: "kitty".into(),
-            abs_range: 0,
             run_due: None,
         }
     }
@@ -119,7 +116,7 @@ impl Services {
     pub fn approve(&mut self) {
         if let Some(a) = self.chat.pending.take() {
             self.chat.notice = None;
-            self.run_due = Some((a, Instant::now() + Duration::from_millis(700), false));
+            self.run_due = Some((a, Instant::now() + Duration::from_millis(700)));
         }
     }
 
@@ -134,17 +131,17 @@ impl Services {
 
     /// Run an allowed action. Returns true when the chat window should come back to ask
     /// whether it worked (only when he can't take screenshots to check for himself).
-    fn run_action(&mut self, a: agent::Act, auto: bool) -> bool {
+    fn run_action(&mut self, a: agent::Act) -> bool {
         let what = agent::describe(&a);
-        let ctx = agent::Ctx { screen: self.screen, shot: self.chat.shot, terminal: self.terminal.clone(), abs_range: self.abs_range };
+        let ctx = agent::Ctx { screen: self.screen, shot: self.chat.shot, terminal: self.terminal.clone() };
         match agent::run(&a, &ctx) {
             Ok(out) => {
                 if let Some(sz) = out.size {
                     self.chat.shot = Some(sz);
                 }
                 self.chat.history.push((Role::Note, format!("Did: {what}")));
-                if self.perms.screen || auto {
-                    // he can look for himself, or it was auto-accepted (so no "did it work?"): carry on
+                if self.perms.screen {
+                    // he can look for himself, so carry straight on
                     let note = format!("Done: {what}. {}", out.text);
                     self.continue_with(&note, out.image);
                     false
@@ -245,12 +242,11 @@ impl Services {
         self.chat.fallback = cfg.fallback;
         self.chat.vision = self.perms.screen;
         self.terminal = cfg.terminal.clone();
-        self.abs_range = cfg.abs_range;
 
         // an allowed action is due
-        if self.run_due.as_ref().is_some_and(|(_, at, _)| now >= *at) {
-            if let Some((a, _, auto)) = self.run_due.take() {
-                if cfg.agent && self.run_action(a, auto) {
+        if self.run_due.as_ref().is_some_and(|(_, at)| now >= *at) {
+            if let Some((a, _)) = self.run_due.take() {
+                if cfg.agent && self.run_action(a) {
                     ev.pending_new = true;
                 }
             }
@@ -276,11 +272,11 @@ impl Services {
                         self.enqueue(&say);
                     }
                     match act {
-                        Ok(Some(a)) if cfg.agent && agent::auto_ok(&a, &self.perms) => {
+                        Ok(Some(a)) if cfg.agent && agent::is_safe(&a, &self.perms) => {
                             // simple and harmless: run it without asking
-                            let uses_screen = !matches!(a, agent::Act::Shell(_) | agent::Act::Terminal(_) | agent::Act::OpenUrl(_));
+                            let uses_screen = !matches!(a, agent::Act::Shell(_));
                             let delay = if uses_screen { 700 } else { 0 };
-                            self.run_due = Some((a, Instant::now() + Duration::from_millis(delay), true));
+                            self.run_due = Some((a, Instant::now() + Duration::from_millis(delay)));
                             ev.close_chat = uses_screen;
                         }
                         Ok(Some(a)) => {

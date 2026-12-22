@@ -229,7 +229,7 @@ fn shell_args(cmd: &str, p: &Perms) -> Result<Vec<String>, String> {
     // fixed rules that no list can override
     if crate::perms::NEVER.contains(&args[0].as_str())
         || (args[0] == "niri" && args.iter().any(|a| a == "spawn" || a == "spawn-sh"))
-        || (args[0] == "ls" && args.iter().any(|a| a.contains("_key") || a.contains("..")))
+        || (args[0] == "ls" && args.iter().any(|a| a.contains("groq") || a.contains("..")))
     {
         return Err(format!("\"{}\" isn't allowed.", args[0]));
     }
@@ -376,25 +376,8 @@ fn run_cmd(mut cmd: Command, stdin: Option<&[u8]>, secs: u64) -> Result<Vec<u8>,
     }
 }
 
-/// ydotool talks to its daemon through a socket whose location differs between versions and
-/// setups. When YDOTOOL_SOCKET isn't set, look in the usual places.
-fn ydotool_socket() -> Option<std::path::PathBuf> {
-    if std::env::var_os("YDOTOOL_SOCKET").is_some() {
-        return None; // already set, leave it alone
-    }
-    let mut spots = Vec::new();
-    if let Some(d) = std::env::var_os("XDG_RUNTIME_DIR") {
-        spots.push(std::path::PathBuf::from(d).join(".ydotool_socket"));
-    }
-    spots.push("/tmp/.ydotool_socket".into());
-    spots.into_iter().find(|p| p.exists())
-}
-
 fn ydotool(args: &[&str], stdin: Option<&[u8]>) -> Result<(), String> {
     let mut c = Command::new("ydotool");
-    if let Some(sock) = ydotool_socket() {
-        c.env("YDOTOOL_SOCKET", sock);
-    }
     c.args(args);
     run_cmd(c, stdin, 8).map(|_| ()).map_err(|e| {
         if e.contains("isn't installed") {
@@ -412,8 +395,6 @@ pub struct Ctx {
     pub shot: Option<(u32, u32)>,
     /// terminal program (kitty, ...)
     pub terminal: String,
-    /// 0: ydotool takes screen pixels; otherwise its absolute range (e.g. 65535)
-    pub abs_range: u32,
 }
 
 pub fn run(a: &Act, ctx: &Ctx) -> Result<Outcome, String> {
@@ -428,14 +409,6 @@ pub fn run(a: &Act, ctx: &Ctx) -> Result<Outcome, String> {
                 return Err(format!("That position is outside the {sw}x{sh} screenshot."));
             }
             let (px, py) = to_screen(*x, *y, ctx.screen, (sw, sh));
-            let (px, py) = if ctx.abs_range > 0 {
-                (
-                    (px as i64 * ctx.abs_range as i64 / ctx.screen.0.max(1) as i64) as i32,
-                    (py as i64 * ctx.abs_range as i64 / ctx.screen.1.max(1) as i64) as i32,
-                )
-            } else {
-                (px, py)
-            };
             ydotool(&["mousemove", "--absolute", &px.to_string(), &py.to_string()], None)?;
             std::thread::sleep(std::time::Duration::from_millis(120));
             let btn = if *right { "0xC1" } else { "0xC0" };
@@ -538,29 +511,45 @@ pub fn base64(data: &[u8]) -> String {
     o
 }
 
-// ------------------------------------------------------------------ asking or not
+// ------------------------------------------------------------------ how risky is it?
 
-/// Gets a "can't be undone" warning in the Allow box.
+/// Never auto-accepted, always asks: commands that can destroy or stop things.
 pub fn is_dangerous(a: &Act) -> bool {
     matches!(a, Act::Shell(args) | Act::Terminal(args) if crate::perms::DANGEROUS.contains(&args[0].as_str()))
 }
 
-/// May this run without asking? Only when the master auto-accept switch is on and the
-/// matching "auto" setting in Permissions says so (per kind of action, and per command or
-/// program on the lists). Nothing is auto-accepted unless you turned it on.
-pub fn auto_ok(a: &Act, p: &Perms) -> bool {
-    if !p.auto {
+/// Simple and harmless enough to run without asking, when "auto-accept" is on:
+/// looking at the screen, read-only commands, volume/media/brightness, moving between windows
+/// and workspaces, navigation keys, and starting a program from your allowed list.
+/// Clicks and typing only count when `auto_input` is on. Links, closing windows, enter, delete
+/// and every dangerous command always ask.
+pub fn is_safe(a: &Act, p: &Perms) -> bool {
+    if !p.auto || is_dangerous(a) {
         return false;
     }
     match a {
-        Act::Screenshot => p.auto_screen,
-        Act::Click { .. } => p.auto_mouse,
-        Act::Type(_) => p.auto_typing,
-        Act::Key { .. } => p.auto_keys,
-        Act::OpenUrl(_) => p.auto_links,
-        Act::OpenApp(name) => p.app_auto(name),
-        Act::Shell(args) => p.cmd_auto(args),
-        Act::Terminal(_) => p.auto_terminal,
+        Act::Screenshot | Act::OpenApp(_) => true,
+        Act::Click { .. } | Act::Type(_) => p.auto_input,
+        Act::OpenUrl(_) | Act::Terminal(_) => false,
+        Act::Key { name, .. } => {
+            let main = name.rsplit('+').next().unwrap_or("");
+            let mods = name.split('+').count() > 1;
+            matches!(main, "up" | "down" | "left" | "right" | "home" | "end" | "pageup" | "pagedown" | "tab")
+                || (mods && name.starts_with("super+") && main.len() == 1 && main.chars().all(|c| c.is_ascii_digit()))
+        }
+        Act::Shell(args) => {
+            let w = |i: usize| args.get(i).map(|s| s.as_str()).unwrap_or("");
+            match args[0].as_str() {
+                "date" | "uptime" | "df" | "free" | "uname" | "whoami" | "hostname" | "pwd" | "ls" | "playerctl" | "wpctl"
+                | "brightnessctl" | "notify-send" => true,
+                "niri" => {
+                    w(1) == "msg"
+                        && (matches!(w(2), "windows" | "focused-window" | "workspaces" | "outputs")
+                            || (w(2) == "action" && (w(3).starts_with("focus-") || w(3).starts_with("switch-"))))
+                }
+                _ => false,
+            }
+        }
     }
 }
 
@@ -663,10 +652,14 @@ mod tests {
         let t = |c: &str| act(&format!(r#"{{"do":{{"type":"terminal","cmd":"{c}"}}}}"#));
         assert_eq!(t("pacman -Syu").unwrap(), Some(Act::Terminal(vec!["pacman".into(), "-Syu".into()])));
         assert!(t("htop").unwrap().is_some());
-        for bad in ["bash -c id", "sudo pacman -Syu", "ls | sh", "/bin/ls", "ls; id", "", "-e foo"] {
+        for bad in ["bash -c id", "sudo pacman -Syu", "ls | sh", "/bin/ls", "curl x", "ls; id", "", "-e foo"] {
             assert!(t(bad).is_err(), "{bad} should be refused");
         }
         let mut p = Perms::defaults();
+        p.auto = true;
+        p.auto_input = true;
+        assert!(!is_safe(&Act::Terminal(vec!["htop".into()]), &p)); // never auto
+        assert!(is_dangerous(&Act::Terminal(vec!["rm".into(), "x".into()])));
         p.terminal = false;
         assert!(parse(r#"{"do":{"type":"terminal","cmd":"htop"}}"#, &p).1.is_err());
         assert!(describe(&Act::Terminal(vec!["htop".into()])).contains("terminal"));
@@ -695,36 +688,34 @@ mod tests {
     }
 
     #[test]
-    fn auto_accept_is_fully_customizable() {
+    fn auto_accept_only_covers_simple_safe_things() {
         let mut p = Perms::defaults();
-        let click = Act::Click { x: 1, y: 1, right: false, double: false };
-        let key = |k: &str| act(&format!(r#"{{"do":{{"type":"key","keys":"{k}"}}}}"#)).unwrap().unwrap();
-        // master switch off: everything asks
-        assert!(!auto_ok(&Act::Screenshot, &p) && !auto_ok(&sh("date"), &p));
+        // off by default: everything asks
+        assert!(!is_safe(&Act::Screenshot, &p));
         p.auto = true;
-        // defaults: screenshots and read-only commands and listed programs run on their own
-        assert!(auto_ok(&Act::Screenshot, &p) && auto_ok(&sh("date"), &p) && auto_ok(&Act::OpenApp("kitty".into()), &p));
-        // ...but not clicks, typing, keys, links, the terminal, kill, or niri actions
-        assert!(!auto_ok(&click, &p) && !auto_ok(&Act::Type("hi".into()), &p) && !auto_ok(&key("enter"), &p));
-        assert!(!auto_ok(&Act::OpenUrl("https://x.com".into()), &p) && !auto_ok(&Act::Terminal(vec!["htop".into()]), &p));
-        assert!(!auto_ok(&sh("kill 1"), &p) && !auto_ok(&sh("niri msg action close-window"), &p));
-        // the user turns things on, one by one
-        p.auto_mouse = true;
-        p.auto_typing = true;
-        p.auto_keys = true;
-        p.auto_links = true;
-        p.auto_terminal = true;
-        assert!(auto_ok(&click, &p) && auto_ok(&Act::Type("hi".into()), &p) && auto_ok(&key("enter"), &p));
-        assert!(auto_ok(&Act::OpenUrl("https://x.com".into()), &p) && auto_ok(&Act::Terminal(vec!["htop".into()]), &p));
-        // and even commands like kill or rm, if they choose
-        let i = p.cmds.iter().position(|c| c == "kill").unwrap();
-        p.toggle_auto_cmd(i);
-        assert!(auto_ok(&sh("kill 1"), &p));
-        // everything off again with the master switch
-        p.auto = false;
-        assert!(!auto_ok(&click, &p) && !auto_ok(&sh("kill 1"), &p));
-        // the warning label is separate from the decision
-        assert!(is_dangerous(&sh("kill 1")) && is_dangerous(&Act::Terminal(vec!["rm".into(), "x".into()])) && !is_dangerous(&sh("date")));
+        for ok in ["date", "uptime", "wpctl set-volume @DEFAULT_AUDIO_SINK@ 0.5", "playerctl play-pause", "niri msg windows", "niri msg action focus-workspace 2"] {
+            assert!(is_safe(&sh(ok), &p), "{ok} should auto-run");
+        }
+        for ask in ["niri msg action close-window", "niri msg action quit", "kill 123", "pkill firefox", "killall x", "rm file", "systemctl poweroff"] {
+            assert!(!is_safe(&sh(ask), &p), "{ask} must ask");
+        }
+        assert!(is_safe(&Act::Screenshot, &p) && is_safe(&Act::OpenApp("kitty".into()), &p));
+        assert!(!is_safe(&Act::OpenUrl("https://x.com".into()), &p));
+        let key = |k: &str| match act(&format!(r#"{{"do":{{"type":"key","keys":"{k}"}}}}"#)).unwrap().unwrap() {
+            a => a,
+        };
+        assert!(is_safe(&key("super+3"), &p) && is_safe(&key("pagedown"), &p) && is_safe(&key("super+left"), &p));
+        for ask in ["enter", "delete", "ctrl+w", "super+q", "alt+f4", "ctrl+shift+t", "super+t"] {
+            assert!(!is_safe(&key(ask), &p), "{ask} must ask");
+        }
+        // clicks and typing only with the extra switch
+        let click = Act::Click { x: 1, y: 1, right: false, double: false };
+        assert!(!is_safe(&click, &p) && !is_safe(&Act::Type("hi".into()), &p));
+        p.auto_input = true;
+        assert!(is_safe(&click, &p) && is_safe(&Act::Type("hi".into()), &p));
+        // dangerous commands ask even then
+        assert!(!is_safe(&sh("kill 1"), &p));
+        assert!(is_dangerous(&sh("kill 1")) && !is_dangerous(&sh("date")));
     }
 
     #[test]
@@ -744,9 +735,9 @@ mod tests {
 
     #[test]
     fn click_needs_a_screenshot_first() {
-        let ctx = Ctx { screen: (1920, 1080), shot: None, terminal: "kitty".into(), abs_range: 0 };
+        let ctx = Ctx { screen: (1920, 1080), shot: None, terminal: "kitty".into() };
         assert!(run(&Act::Click { x: 1, y: 1, right: false, double: false }, &ctx).is_err());
-        let ctx = Ctx { screen: (1920, 1080), shot: Some((100, 100)), terminal: "kitty".into(), abs_range: 0 };
+        let ctx = Ctx { screen: (1920, 1080), shot: Some((100, 100)), terminal: "kitty".into() };
         assert!(run(&Act::Click { x: 100, y: 1, right: false, double: false }, &ctx).is_err());
     }
 

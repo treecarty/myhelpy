@@ -74,8 +74,8 @@ impl Dialog {
             Dialog::Timer => svc.timer.remaining(now).map_or(0, |s| s + 1) * 1000 + svc.timer.mins as u64,
             Dialog::Perms { tab, page, input, msg } => {
                 let p = &svc.perms;
-                let mut h = *tab as u64 * 1000 + *page as u64 + p.cmds.len() as u64 * 7 + p.apps.len() as u64 * 13 + p.auto_cmds.len() as u64 * 101 + p.auto_apps.len() as u64 * 211;
-                for b in [p.typing, p.keys, p.links, p.programs, p.commands, p.terminal, p.screen, p.mouse, p.auto, p.auto_typing, p.auto_keys, p.auto_links, p.auto_terminal, p.auto_screen, p.auto_mouse] {
+                let mut h = *tab as u64 * 1000 + *page as u64 + p.cmds.len() as u64 * 7 + p.apps.len() as u64 * 13;
+                for b in [p.typing, p.keys, p.links, p.programs, p.commands, p.terminal, p.screen, p.mouse, p.auto, p.auto_input] {
                     h = h * 2 + u64::from(b);
                 }
                 (h * 31 + input.len() as u64) * 31 + msg.len() as u64
@@ -254,18 +254,19 @@ fn render_timer(font: &Font, bs: i32, svc: &Services, now: Instant) -> Panel {
 
 // ------------------------------------------------------------------ permissions window
 
-const ACTION_LABELS: [&str; 8] = [
+const ACTION_LABELS: [&str; 10] = [
     "Typing text",
     "Pressing keys",
     "Opening links",
     "Starting programs",
-    "Running commands",
-    "Terminal window",
-    "Screenshots",
+    "Running commands (quiet)",
+    "Terminal window commands",
+    "Screenshots (see the screen)",
     "Mouse clicks",
+    "Auto-accept simple actions",
+    "Auto-accept clicks and typing",
 ];
 
-/// Which flag a PermToggle number means: 0..=7 allow, 8 master auto switch, 10.. auto per kind.
 fn perms_flag(p: &mut crate::perms::Perms, i: u8) -> &mut bool {
     match i {
         0 => &mut p.typing,
@@ -277,12 +278,7 @@ fn perms_flag(p: &mut crate::perms::Perms, i: u8) -> &mut bool {
         6 => &mut p.screen,
         7 => &mut p.mouse,
         8 => &mut p.auto,
-        10 => &mut p.auto_typing,
-        11 => &mut p.auto_keys,
-        12 => &mut p.auto_links,
-        15 => &mut p.auto_terminal,
-        16 => &mut p.auto_screen,
-        _ => &mut p.auto_mouse,
+        _ => &mut p.auto_input,
     }
 }
 
@@ -304,22 +300,13 @@ fn perms_action(tab: &mut u8, page: &mut usize, input: &mut String, msg: &mut St
             svc.perms.save();
         }
         Action::PermDel(i) => {
-            if *tab == 0 {
-                svc.perms.remove_cmd(i);
-            } else {
-                svc.perms.remove_app(i);
+            let list = if *tab == 0 { &mut svc.perms.cmds } else { &mut svc.perms.apps };
+            if i < list.len() {
+                list.remove(i);
+                svc.perms.save();
             }
-            svc.perms.save();
             let n = perms_list(&svc.perms, *tab).len();
             *page = (*page).min(n.saturating_sub(1) / PERM_ROWS);
-        }
-        Action::PermAuto(i) => {
-            if *tab == 0 {
-                svc.perms.toggle_auto_cmd(i);
-            } else {
-                svc.perms.toggle_auto_app(i);
-            }
-            svc.perms.save();
         }
         Action::PermAdd => return perms_add(tab, page, input, msg, svc),
         Action::PermPrev => *page = page.saturating_sub(1),
@@ -408,38 +395,17 @@ fn render_perms(font: &Font, bs: i32, svc: &Services, tab: u8, page: usize, inpu
     let by = 380;
     if tab == 2 {
         let p = &svc.perms;
-        let allow = [p.typing, p.keys, p.links, p.programs, p.commands, p.terminal, p.screen, p.mouse];
-        // auto flag per row (None = decided per command/program in their tabs)
-        let auto = [Some((10u8, p.auto_typing)), Some((11, p.auto_keys)), Some((12, p.auto_links)), None, None, Some((15, p.auto_terminal)), Some((16, p.auto_screen)), Some((17, p.auto_mouse))];
-        let (ax, ux) = (w - 90, w - 40);
-        cv.text(font, "Allow", ax as f32 - 8.0, 74.0, 12.0, DIM);
-        cv.text(font, "Auto", ux as f32 - 4.0, 74.0, 12.0, DIM);
-        let tick = |cv: &mut Canvas, hits: &mut Hits, x: i32, y: i32, on: bool, id: u8| {
-            cv.outline(x, y + 4, 14, 14);
-            if on {
-                cv.fill(x + 3, y + 7, 8, 8, BLACK);
-            }
-            hits.push(((x as f32 - 4.0, y as f32, 22.0, 22.0), Action::PermToggle(id)));
-        };
+        let flags = [p.typing, p.keys, p.links, p.programs, p.commands, p.terminal, p.screen, p.mouse, p.auto, p.auto_input];
         for (i, label) in ACTION_LABELS.iter().enumerate() {
-            let y = 80 + i as i32 * 24;
-            cv.text(font, label, 12.0, y as f32 + 16.0, 13.0, BLACK);
-            tick(&mut cv, &mut hits, ax, y, allow[i], i as u8);
-            match auto[i] {
-                Some((id, on)) => tick(&mut cv, &mut hits, ux, y, on, id),
-                None => cv.text(font, "per item", ux as f32 - 20.0, y as f32 + 15.0, 11.0, DIM),
-            }
-            cv.fill(10, y + 23, w - 20, 1, GREY);
+            let y = 64 + i as i32 * 23 + if i >= 8 { 6 } else { 0 };
+            ui::checkbox(&mut cv, &mut hits, font, w, y, label, flags[i], Action::PermToggle(i as u8));
         }
-        let y = 80 + 8 * 24 + 6;
-        ui::checkbox(&mut cv, &mut hits, font, w, y, "Auto-accept ON (master switch)", p.auto, Action::PermToggle(8));
-        let y = y + 30;
-        cv.text(font, "With the master switch off, everything asks.", 10.0, y as f32 + 4.0, 12.0, DIM);
-        cv.text(font, "Auto actions run without Allow and without", 10.0, y as f32 + 18.0, 12.0, DIM);
-        cv.text(font, "asking \"Did that work?\". Commands and programs", 10.0, y as f32 + 32.0, 12.0, DIM);
-        cv.text(font, "get their own Auto box in their tabs (rm too).", 10.0, y as f32 + 46.0, 12.0, DIM);
+        let y = 64 + 10 * 23 + 6;
+        cv.text(font, "Auto-accept skips Allow for simple things (screenshots,", 10.0, y as f32 + 14.0, 12.0, DIM);
+        cv.text(font, "read-only commands, volume, focus moves, arrow keys).", 10.0, y as f32 + 28.0, 12.0, DIM);
+        cv.text(font, "Terminal commands, kill, rm, links and Enter always ask.", 10.0, y as f32 + 42.0, 12.0, DIM);
         if !msg.is_empty() {
-            cv.text(font, msg, 10.0, y as f32 + 64.0, 12.0, BLACK);
+            cv.text(font, msg, 10.0, y as f32 + 60.0, 12.0, BLACK);
         }
         ui::button(&mut cv, &mut hits, font, 10, by, 110, 24, "Reset all", Action::PermReset);
         ui::button(&mut cv, &mut hits, font, w - 10 - 64, by, 64, 24, "Close", Action::DlgClose);
@@ -447,9 +413,9 @@ fn render_perms(font: &Font, bs: i32, svc: &Services, tab: u8, page: usize, inpu
     }
 
     let help = if tab == 0 {
-        "Allowed commands (first words). Black auto = no asking."
+        "Commands he may run. Matches the first words."
     } else {
-        "Allowed programs. Black auto = starts without asking."
+        "Programs he may start by name."
     };
     cv.text(font, help, 10.0, 76.0, 12.0, DIM);
     let list = perms_list(&svc.perms, tab);
@@ -458,18 +424,8 @@ fn render_perms(font: &Font, bs: i32, svc: &Services, tab: u8, page: usize, inpu
     let top = 84;
     for (n, (idx, item)) in list.iter().enumerate().skip(page * PERM_ROWS).take(PERM_ROWS).enumerate() {
         let y = top + n as i32 * 24;
-        let is_auto = if tab == 0 { svc.perms.auto_cmds.contains(item) } else { svc.perms.auto_apps.contains(item) };
         cv.text(font, item, 12.0, y as f32 + 16.0, 13.0, BLACK);
         ui::button(&mut cv, &mut hits, font, w - 10 - 22, y + 1, 22, 20, "x", Action::PermDel(idx));
-        let (bx, bw) = (w - 10 - 22 - 6 - 48, 48);
-        if is_auto {
-            cv.fill(bx, y + 1, bw, 20, BLACK);
-            let lw = cv.width(font, "auto", 12.0);
-            cv.text(font, "auto", bx as f32 + (bw as f32 - lw) / 2.0, y as f32 + 15.0, 12.0, WHITE);
-            hits.push(((bx as f32, y as f32 + 1.0, bw as f32, 20.0), Action::PermAuto(idx)));
-        } else {
-            ui::button(&mut cv, &mut hits, font, bx, y + 1, bw, 20, "auto", Action::PermAuto(idx));
-        }
         cv.fill(10, y + 23, w - 20, 1, GREY);
     }
     if list.is_empty() {

@@ -60,7 +60,6 @@ pub fn parse_args() -> Config {
             "--no-fallback" => c.fallback = false,
             "--agent" => c.agent = true,
             "--no-agent" => c.agent = false,
-            "--abs-range" => c.abs_range = num(&mut args, 0u32),
             "--terminal" => {
                 if let Some(m) = args.next() {
                     c.terminal = m;
@@ -128,7 +127,6 @@ pub fn parse_args() -> Config {
                      \x20 --no-fallback   don't switch models when one runs out of usage\n\
                      \x20 --agent          let chat use the desktop (Linux, each action asks first)\n\
                      \x20 --terminal NAME   terminal for desktop control (default kitty)\n\
-                     \x20 --abs-range N    ydotool mouse range (0 = pixels; try 65535 if clicks miss)\n\
                      \x20 --set-key         save an API key (for --provider) read from stdin\n\
                      \x20 --reset           back to the default settings\n\
                      \x20 --quit            stop a running myhelpy\n\

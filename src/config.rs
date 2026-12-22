@@ -114,8 +114,6 @@ pub struct Config {
     pub fallback: bool,
     /// terminal the model is told to use for desktop control
     pub terminal: String,
-    /// ydotool's absolute mouse range; 0 = screen pixels (try 65535 if clicks land in the wrong place)
-    pub abs_range: u32,
     /// start a timer (minutes) at launch; not saved
     pub timer: Option<u32>,
     pub talk_click: bool,
@@ -145,7 +143,6 @@ impl Default for Config {
             agent: false,
             fallback: true,
             terminal: "kitty".to_string(),
-            abs_range: 0,
             timer: None,
             talk_click: true,
             drag: true,
@@ -288,7 +285,6 @@ impl Config {
                 "agent" => c.agent = b(),
                 "fallback" => c.fallback = b(),
                 "terminal" if !v.is_empty() => c.terminal = v.to_string(),
-                "abs_range" => c.abs_range = v.parse().unwrap_or(0),
                 "talk_click" => c.talk_click = b(),
                 "drag" => c.drag = b(),
                 "bubbles" => c.bubbles = b(),
@@ -308,7 +304,7 @@ impl Config {
     pub fn save(&self) {
         let _ = std::fs::create_dir_all(dir());
         let text = format!(
-            "scale={}\nfloat={}\nwalk={}\nspeed={}\nopacity={}\nmusic={}\nmusic_sens={}\nprovider={}\nmodel={}\ngemini_model={}\nagent={}\nfallback={}\nterminal={}\nabs_range={}\ntalk_click={}\ndrag={}\nbubbles={}\nbubble_secs={}\nwater={}\nwater_mins={}\nbottom={}\noverlay={}\noutput={}\n",
+            "scale={}\nfloat={}\nwalk={}\nspeed={}\nopacity={}\nmusic={}\nmusic_sens={}\nprovider={}\nmodel={}\ngemini_model={}\nagent={}\nfallback={}\nterminal={}\ntalk_click={}\ndrag={}\nbubbles={}\nbubble_secs={}\nwater={}\nwater_mins={}\nbottom={}\noverlay={}\noutput={}\n",
             self.scale,
             self.float,
             self.walk,
@@ -322,7 +318,6 @@ impl Config {
             self.agent,
             self.fallback,
             self.terminal,
-            self.abs_range,
             self.talk_click,
             self.drag,
             self.bubbles,

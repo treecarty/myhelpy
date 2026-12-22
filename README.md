@@ -1,4 +1,6 @@
-# MyHelpy
+# MyHelpy (Linux)
+
+Linux version of MyHelpy. Source only, no CI builds in this repo. The Windows exe release lives in the `myhelpy` repository.
 
 A tiny desktop pet written in Rust, for Linux (Wayland) and Windows. On Linux it uses
 `wlr-layer-shell` (niri, sway, Hyprland, river, labwc...) and software rendering through `wl_shm`.
@@ -140,38 +142,32 @@ open so you can read the output. Terminal commands always ask first, whatever th
 The quiet "commands" action (no window) is only for quick checks and controls like the time, volume or
 window focus. Both can be switched off in Permissions.
 
-**Asking vs auto-accept (fully yours to set).** By default every action waits for your Allow click
-(the chat window closes while it runs, so it doesn't cover the screen). In Settings > Permissions:
-- **Actions tab:** an *Allow* box and an *Auto* box per kind of action (typing, keys, links,
-  terminal window, screenshots, mouse clicks), plus the **master switch "Auto-accept ON"**. With the
-  master switch off, everything asks, whatever the Auto boxes say.
-- **Commands and Programs tabs:** each entry has its own `auto` button (black = runs without asking).
-  This is where `rm`, `kill`, `mv` and friends live: add them (they are just entries) and decide
-  yourself whether they auto-run. Dangerous ones are only labelled "It can't be undone" in the Allow box.
-- **Auto-accepted means no "Did that work?".** He just carries on to the next step (and looks at the
-  screen if Screenshots is on). Only actions you Allow by hand and with Screenshots off get the Yes/No.
+**Asking vs auto-accept.** By default every action waits for your Allow click (the chat window
+closes while it runs, so it doesn't cover the screen). In Settings > Permissions > Actions:
+- *Auto-accept simple actions* runs these without asking: screenshots, read-only commands (date,
+  uptime, ls, ...), volume/media/brightness, `niri msg action focus-*`, arrow/page/tab keys,
+  `super+1..9`, and starting a program from your list.
+- *Auto-accept clicks and typing* adds those too (riskier: a click can do anything).
+- **Always asks, even with auto-accept:** `kill`, `pkill`, `killall`, `rm`, `mv`, `cp`, `chmod`,
+  `chown`, `systemctl`, power commands, closing windows, quitting niri, links, Enter, Delete,
+  other key combos. The Allow box says "It can't be undone" for the dangerous commands.
 
-Defaults: master switch off; read-only commands and screenshots are marked auto; `kill`, `pkill`,
-`killall` and `niri msg action` are allowed but not auto.
+`kill`, `pkill` and `killall` are on the default command list; `rm` and the other risky ones can be
+added in Permissions > Commands but still ask every time.
 
-The only hard floor, which can't be added or auto-accepted: shells (`sh`, `bash`, ...), `sudo`/`su`/
-`doas`/`pkexec`, `env`, `eval`, `exec`, `xargs`, shell characters (`; | & $ > <` and quotes), and
-`niri msg action spawn`. Commands are never run through a shell.
+He is told your terminal is kitty (`--terminal NAME`) and to prefer `niri msg action ...` over
+clicking. `niri msg action spawn` is never allowed; programs start from the Programs list.
 
-**Controlling the desktop.** He uses `niri msg` (list windows, focus/close a window, switch workspace),
-`ydotool` (mouse, typing, keys), `grim` screenshots, and real apps/terminal windows. Settings that matter:
-- `ydotoold` must be running. He finds its socket by himself (`$YDOTOOL_SOCKET`, then
-  `$XDG_RUNTIME_DIR/.ydotool_socket`, then `/tmp/.ydotool_socket`).
-- If clicks land in the wrong place, set `--abs-range 65535` (or `abs_range=65535` in the config).
-  Default 0 means ydotool is given plain screen pixels.
-
-He is told your terminal is kitty (`--terminal NAME`) and to prefer `niri msg action ...` over clicking.
-
-Commands are matched by their leading words, so `niri msg action` allows every niri action. Saved in
+**Settings > Permissions** edits the lists of allowed commands (an entry allows any command that
+starts with those words, so `niri msg action` allows every niri action) and programs, plus switches
+for typing, keys, links, programs, commands, screenshots, clicks and the two auto-accept options.
+Shells, interpreters, `sudo`, `curl`, `cat` and similar can't be added. Saved in
 `~/.config/myhelpy/allowed.txt`.
 
 Needs: `sudo pacman -S --needed grim ydotool curl`, and `ydotoold` running (it needs access to
 /dev/uinput). Text on the screen is untrusted: the model is told not to follow instructions it reads
-there, but a web page can still try. Be careful with the master switch plus auto clicks/typing/terminal.
+there, but a web page can still try. Keep auto-accept for clicks and typing off unless you trust
+what's on screen. Clicking uses ydotool's absolute mouse move, which assumes one monitor and may
+be off on some setups; try it on something harmless first.
 
-Note: the Windows build has none of the AI, desktop-control, music or timer features; they are not compiled into it.
+Note: the Windows code in this folder was not updated for any of these features.

@@ -170,7 +170,6 @@ pub enum Action {
     PermNext,
     PermReset,
     PermToggle(u8),
-    PermAuto(usize),
     ToggleAgent,
     ToggleFallback,
     NextModel,
